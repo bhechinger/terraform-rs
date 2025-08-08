@@ -1,6 +1,6 @@
-mod process;
 mod errors;
 mod event;
+mod process;
 
 use regex::Regex;
 use std::collections::HashMap;
@@ -13,7 +13,7 @@ pub use process::{Process, ProcessContext};
 pub use errors::Error;
 pub use event::{TerraformEvent, TerraformResourceChange, TerraformResourceStatus, TerraformSourceStream};
 
-pub struct Terraform<P, Q>
+pub struct Terraform<'a, P, Q>
 where
     P: AsRef<Path>,
     Q: AsRef<Path>,
@@ -27,9 +27,10 @@ where
     plan_completed_regex: Regex,
     apply_completed_regex: Regex,
     destroy_completed_regex: Regex,
+    args: Option<Vec<&'a str>>,
 }
 
-impl<P, Q> Terraform<P, Q>
+impl<'a, P, Q> Terraform<'a, P, Q>
 where
     P: AsRef<Path>,
     Q: AsRef<Path>,
@@ -40,6 +41,7 @@ where
         envs: HashMap<String, String>,
         timeout: Duration,
         sender: Sender<TerraformEvent>,
+        args: Option<Vec<&'a str>>,
     ) -> Result<Self, Error> {
         let process = Process::new(binary_path, working_directory, envs, timeout);
 
@@ -71,6 +73,7 @@ where
             plan_completed_regex: Regex::new(r"Plan: (?P<add_count>\d)+ to add, (?P<change_count>\d)+ to change, (?P<destroy_count>\d)+ to destroy.")?,
             apply_completed_regex: Regex::new(r"Apply complete! Resources: (?P<add_count>\d)+ added, (?P<change_count>\d)+ changed, (?P<destroy_count>\d)+ destroyed.")?,
             destroy_completed_regex: Regex::new(r"Destroy complete! Resources: (?P<destroy_count>\d)+ destroyed.")?,
+            args,
         })
     }
 
@@ -107,9 +110,14 @@ where
     {
         let command: &str = "plan";
         let plan_path = target_plan.as_ref().to_str().ok_or(Error::PathError)?;
-        let out_arg = format!("-out={}", plan_path);
+        let out_arg = format!("-out={plan_path}");
 
-        Ok(self.process.spawn(vec!["plan", "-input=false", out_arg.as_ref(), "-no-color"])?.wait(
+        let mut args = vec!["plan", "-input=false", out_arg.as_ref(), "-no-color"];
+        if let Some(a) = self.args.clone() {
+            args.append(&mut a.clone())
+        };
+
+        Ok(self.process.spawn(args)?.wait(
             |stdout| {
                 if let Some(stdout) = stdout {
                     let _ = self.sender.send(TerraformEvent {
